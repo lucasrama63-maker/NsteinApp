@@ -43,26 +43,28 @@ button:disabled{opacity:.3}
 </div>
 <div class="composer"><textarea id="input" rows="1" placeholder="Décris ta situation business…"></textarea><button id="send">➤</button></div>
 <script>
+(function(){
 var log=document.getElementById('log'),input=document.getElementById('input'),send=document.getElementById('send');
-var history=[],busy=false;
+var convo=[],busy=false;
 function fmt(t){var e=t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');return e.split(/\n\n+/).map(function(p){return '<p>'+p.replace(/\n/g,'<br>')+'</p>'}).join('')}
 function add(role,text){var d=document.createElement('div');d.className='msg '+role;if(role==='user'){d.textContent=text}else{d.innerHTML=fmt(text)}log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
 async function go(text){
   if(!text.trim()||busy)return;
   busy=true;send.disabled=true;input.value='';
-  add('user',text);history.push({role:'user',content:text});
+  add('user',text);convo.push({role:'user',content:text});
   var w=add('bot','…');
   try{
-    var r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history})});
+    var r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:convo})});
     var data=await r.json();
-    if(!r.ok){w.textContent='Erreur : '+(data.error||r.status);history.pop();}
-    else{w.innerHTML=fmt(data.reply);history.push({role:'assistant',content:data.reply});}
-  }catch(e){w.textContent='Problème de connexion : '+e.message;history.pop();}
+    if(!r.ok){w.textContent='Erreur : '+(data.error||r.status);convo.pop();}
+    else{w.innerHTML=fmt(data.reply);convo.push({role:'assistant',content:data.reply});}
+  }catch(e){w.textContent='Problème de connexion : '+e.message;convo.pop();}
   busy=false;send.disabled=false;
 }
 send.onclick=function(){go(input.value)};
 input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go(input.value)}});
 document.querySelectorAll('.chip').forEach(function(c){c.onclick=function(){go(c.dataset.p)}});
+})();
 </script>
 </body>
 </html>
