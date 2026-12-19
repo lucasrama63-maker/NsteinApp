@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nstein</title>
+<meta name="theme-color" content="#0B0C10">
+<style>
+:root{--bg:#0B0C10;--panel:#14151C;--line:#2a2c38;--text:#F1F0F5;--muted:#8B8996;--violet:#8B6CFF;--cyan:#3FE0FF;--grad:linear-gradient(135deg,#8B6CFF,#3FE0FF)}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{padding:calc(14px + env(safe-area-inset-top,0px)) 20px 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+.logo{width:32px;height:32px;border-radius:9px;background:var(--grad);display:flex;align-items:center;justify-content:center;font-weight:700;color:#0B0C10}
+.name{font-weight:700;font-size:18px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tag{font-size:11px;color:var(--muted)}
+.log{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px}
+.intro h1{font-size:22px;margin:0 0 8px}
+.intro p{color:var(--muted);font-size:14px;line-height:1.6;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:8px 13px;font-size:13px;cursor:pointer}
+.msg{max-width:85%;padding:11px 15px;border-radius:14px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
+.msg.bot{background:var(--panel);border:1px solid var(--line);align-self:flex-start}
+.msg.user{background:#8B6CFF33;border:1px solid #8B6CFF55;align-self:flex-end}
+.msg p{margin:0 0 10px}.msg p:last-child{margin:0}
+.msg strong{color:var(--cyan)}
+.composer{border-top:1px solid var(--line);padding:12px 16px calc(14px + env(safe-area-inset-bottom,0px));display:flex;gap:10px;align-items:flex-end}
+textarea{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:14px;color:var(--text);font-size:16px;padding:11px 14px;resize:none;outline:none;max-height:120px;font-family:inherit}
+button{background:var(--grad);border:none;border-radius:12px;width:44px;height:44px;font-size:18px;font-weight:700;color:#0B0C10}
+button:disabled{opacity:.3}
+</style>
+</head>
+<body>
+<header><div class="logo">N</div><div><div class="name">Nstein</div><div class="tag">Intelligence business, à la demande</div></div></header>
+<div class="log" id="log">
+<div class="intro"><h1>Un avis tranché, pas une flatterie.</h1><p>Pose une question de business : lancement, prix, marketing, négociation, finances.</p>
+<div class="chips">
+<div class="chip" data-p="Aide-moi à construire un pitch de vente en 60 secondes pour mon produit.">🎯 Pitch</div>
+<div class="chip" data-p="Comment fixer le bon prix pour un produit que je vends en ligne ?">💰 Prix</div>
+<div class="chip" data-p="Quelles sont les meilleures tactiques marketing à petit budget pour lancer une boutique en ligne ?">📣 Marketing</div>
+<div class="chip" data-p="Aide-moi à négocier avec un fournisseur pour obtenir de meilleures marges.">🤝 Négociation</div>
+</div></div>
+</div>
+<div class="composer"><textarea id="input" rows="1" placeholder="Décris ta situation business…"></textarea><button id="send">➤</button></div>
+<script>
+var log=document.getElementById('log'),input=document.getElementById('input'),send=document.getElementById('send');
+var history=[],busy=false;
+function fmt(t){var e=t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');return e.split(/\n\n+/).map(function(p){return '<p>'+p.replace(/\n/g,'<br>')+'</p>'}).join('')}
+function add(role,text){var d=document.createElement('div');d.className='msg '+role;if(role==='user'){d.textContent=text}else{d.innerHTML=fmt(text)}log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+async function go(text){
+  if(!text.trim()||busy)return;
+  busy=true;send.disabled=true;input.value='';
+  add('user',text);history.push({role:'user',content:text});
+  var w=add('bot','…');
+  try{
+    var r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:history})});
+    var data=await r.json();
+    if(!r.ok){w.textContent='Erreur : '+(data.error||r.status);history.pop();}
+    else{w.innerHTML=fmt(data.reply);history.push({role:'assistant',content:data.reply});}
+  }catch(e){w.textContent='Problème de connexion : '+e.message;history.pop();}
+  busy=false;send.disabled=false;
+}
+send.onclick=function(){go(input.value)};
+input.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();go(input.value)}});
+document.querySelectorAll('.chip').forEach(function(c){c.onclick=function(){go(c.dataset.p)}});
+</script>
+</body>
+</html>
