@@ -1,3 +1,5 @@
+export const config = { maxDuration: 30 };
+
 const SYSTEM_PROMPT = `Tu es "Nstein", un consultant business chevronné : direct, concret, jamais complaisant.
 Tu conseilles sur le lancement et la croissance de petites activités (e-commerce, dropshipping, artisanat, services, startups).
 Règles :
@@ -29,11 +31,14 @@ export default async function handler(req, res) {
 
   let lastError = 'Erreur inconnue';
   for (const model of MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         {
           method: 'POST',
+          signal: controller.signal,
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
             contents,
@@ -43,15 +48,17 @@ export default async function handler(req, res) {
         }
       );
       const data = await response.json();
+      clearTimeout(timer);
       if (response.ok) {
         const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (reply) return res.status(200).json({ reply });
-        lastError = 'Réponse vide';
+        lastError = model + ' : réponse vide';
         continue;
       }
-      lastError = (data.error && data.error.message) || 'Erreur API';
+      lastError = model + ' : ' + ((data.error && data.error.message) || 'Erreur API');
     } catch (err) {
-      lastError = err.message;
+      clearTimeout(timer);
+      lastError = model + ' : ' + (err.name === 'AbortError' ? 'trop lent (8 s)' : err.message);
     }
   }
   return res.status(503).json({ error: lastError });
