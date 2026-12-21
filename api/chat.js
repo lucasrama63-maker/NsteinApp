@@ -10,7 +10,11 @@ Règles :
 - Réponds en français, ton de mentor exigeant mais bienveillant.
 - Reste concis : 120 à 220 mots sauf demande de plus de détail.`;
 
-const MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'];
+const MODELS = [
+  { name: 'gemini-flash-latest', timeout: 12000 },
+  { name: 'gemini-3.5-flash-lite', timeout: 8000 },
+  { name: 'gemini-flash-lite-latest', timeout: 8000 },
+];
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -29,13 +33,13 @@ export default async function handler(req, res) {
     parts: [{ text: m.content }],
   }));
 
-  let lastError = 'Erreur inconnue';
+  const errors = [];
   for (const model of MODELS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), model.timeout);
     try {
       const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${model.name}:generateContent`,
         {
           method: 'POST',
           signal: controller.signal,
@@ -52,14 +56,16 @@ export default async function handler(req, res) {
       if (response.ok) {
         const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
         if (reply) return res.status(200).json({ reply });
-        lastError = model + ' : réponse vide';
+        errors.push(model.name + ' : réponse vide');
         continue;
       }
-      lastError = model + ' : ' + ((data.error && data.error.message) || 'Erreur API');
+      errors.push(model.name + ' : ' + ((data.error && data.error.message) || 'Erreur API'));
     } catch (err) {
       clearTimeout(timer);
-      lastError = model + ' : ' + (err.name === 'AbortError' ? 'trop lent (8 s)' : err.message);
+      errors.push(model.name + ' : ' + (err.name === 'AbortError' ? 'trop lent' : err.message));
     }
   }
-  return res.status(503).json({ error: lastError });
+  return res.status(503).json({
+    error: "L'IA est saturée en ce moment, réessaie dans quelques secondes. (" + errors[0] + ')',
+  });
 }
