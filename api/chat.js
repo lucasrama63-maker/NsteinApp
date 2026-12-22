@@ -1,71 +1,122 @@
-export const config = { maxDuration: 30 };
+export const config = { maxDuration: 60 };
 
-const SYSTEM_PROMPT = `Tu es "Nstein", un consultant business chevronné : direct, concret, jamais complaisant.
-Tu conseilles sur le lancement et la croissance de petites activités (e-commerce, dropshipping, artisanat, services, startups).
-Règles :
-- Va droit au but. Pas de généralités creuses.
-- Donne des étapes concrètes, des chiffres ou fourchettes réalistes, des exemples précis.
-- Si l'idée de l'utilisateur a une faille, dis-le clairement, avec la raison, puis propose une alternative.
-- Paragraphes courts. Utilise **gras** pour les points clés. Pas de tableaux.
-- Réponds en français, ton de mentor exigeant mais bienveillant.
-- Reste concis : 120 à 220 mots sauf demande de plus de détail.`;
+const MODELS = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash-lite'];
+const SYMS = [['^GSPC', 'S&P 500'], ['^IXIC', 'Nasdaq'], ['^FCHI', 'CAC 40'], ['BTC-USD', 'Bitcoin'], ['GC=F', 'Or'], ['EURUSD=X', 'EUR/USD']];
+const MARKET = /bourse|action|cours|march[eé]|nasdaq|cac|s&p|dow|bitcoin|btc|ethereum|crypto|trad|etf|forex|indice|graphique|chart|investi|placer|boursier|temps r[eé]el|brief/i;
 
-const MODELS = [
-  { name: 'gemini-flash-latest', timeout: 12000 },
-  { name: 'gemini-3.5-flash-lite', timeout: 8000 },
-  { name: 'gemini-flash-lite-latest', timeout: 8000 },
-];
+const SYSTEM = `Tu es "Nstein", un assistant premium spécialisé en business, marchés financiers et création de sites web. Ton : direct, concret, jamais complaisant, en français.
+Style : réponses courtes (100 à 180 mots) sauf analyse détaillée ou code. Paragraphes courts, **gras** pour les points clés, listes quand utile.
+Finance : tu n'es PAS un conseiller financier agréé. Donne des analyses éducatives et des scénarios (haussier/baissier) avec niveaux de prix, risques et gestion du risque (taille de position, stop). Jamais de promesse de gain, jamais d'ordre catégorique du type "achète maintenant". Déconseille l'effet de levier élevé et le fait de tout investir. Pour une somme personnelle, rappelle les bases d'abord : épargne de précaution, dettes, horizon, diversification (ETF). Ajoute une phrase courte rappelant que ce n'est pas un conseil personnalisé quand tu analyses une position.
+Données : si des DONNÉES DE MARCHÉ sont fournies, cite-les avec l'heure. Sinon, dis clairement que tu n'as pas de cours en direct. N'invente JAMAIS un cours.
+Captures d'écran : décris la tendance, les supports/résistances, les figures et indicateurs visibles, puis 2 scénarios avec niveau d'invalidation.
+Code : pour un site ou du code, donne UN seul fichier HTML complet (CSS et JS inclus) dans un bloc \`\`\`html, design moderne et adapté au mobile, sans dépendance externe. Au maximum 3 lignes d'explication autour.`;
+
+async function quote(sym) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 2000);
+  try {
+    const r = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/' + encodeURIComponent(sym) + '?interval=1d&range=1d', { signal: c.signal, headers: { 'User-Agent': 'Mozilla/5.0' } });
+    const m = (await r.json()).chart.result[0].meta;
+    const prev = m.previousClose || m.chartPreviousClose;
+    const p = m.regularMarketPrice;
+    return p.toFixed(2) + ' (' + (((p - prev) / prev) * 100).toFixed(2) + ' %)';
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function attempt(model, body, key, firstMs, res) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), firstMs);
+  let r;
+  try {
+    r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':streamGenerateContent?alt=sse', {
+      method: 'POST',
+      signal: c.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    clearTimeout(t);
+    return { err: model + ' : ' + (e.name === 'AbortError' ? 'trop lent' : e.message) };
+  }
+  if (!r.ok) {
+    clearTimeout(t);
+    let msg = 'Erreur ' + r.status;
+    try { msg = (await r.json()).error.message || msg; } catch (e) {}
+    return { err: model + ' : ' + msg, status: r.status };
+  }
+  const rd = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let started = false;
+  try {
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        let j;
+        try { j = JSON.parse(line.slice(5)); } catch (e) { continue; }
+        const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || [];
+        const txt = parts.map((p) => p.text || '').join('');
+        if (txt) {
+          if (!started) {
+            started = true;
+            clearTimeout(t);
+            res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+          }
+          res.write(txt);
+        }
+      }
+    }
+  } catch (e) {
+    if (!started) { clearTimeout(t); return { err: model + ' : ' + (e.name === 'AbortError' ? 'trop lent' : e.message) }; }
+  }
+  clearTimeout(t);
+  if (!started) return { err: model + ' : réponse vide' };
+  res.end();
+  return { ok: true };
+}
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Méthode non autorisée' });
-  }
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return res.status(500).json({ error: 'Clé GEMINI_API_KEY manquante dans Vercel' });
-  }
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Méthode non autorisée' });
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return res.status(500).json({ error: 'Clé GEMINI_API_KEY manquante dans Vercel' });
   const { messages } = req.body || {};
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return res.status(400).json({ error: 'Aucun message reçu' });
-  }
-  const contents = messages.map((m) => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
-  }));
+  if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'Aucun message reçu' });
 
-  const errors = [];
+  const last = messages[messages.length - 1];
+  const intent = MARKET.test(last.content || '');
+  let snap = '';
+  if (intent) {
+    const q = await Promise.all(SYMS.map((s) => quote(s[0])));
+    snap = SYMS.map((s, i) => (q[i] ? s[1] + ' : ' + q[i] : null)).filter(Boolean).join('\n');
+  }
+  const system = SYSTEM + '\nDate : ' + new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' }) +
+    (snap ? '\nDONNÉES DE MARCHÉ (Yahoo Finance, léger différé possible) :\n' + snap : '');
+  const contents = messages.map((m) => {
+    const parts = [{ text: m.content }];
+    if (m.img) parts.push({ inlineData: { mimeType: 'image/jpeg', data: m.img } });
+    return { role: m.role === 'assistant' ? 'model' : 'user', parts };
+  });
+
+  const errs = [];
   for (const model of MODELS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), model.timeout);
-    try {
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model.name}:generateContent`,
-        {
-          method: 'POST',
-          signal: controller.signal,
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            contents,
-            systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
-            generationConfig: { maxOutputTokens: 1000 },
-          }),
-        }
-      );
-      const data = await response.json();
-      clearTimeout(timer);
-      if (response.ok) {
-        const reply = data.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (reply) return res.status(200).json({ reply });
-        errors.push(model.name + ' : réponse vide');
-        continue;
-      }
-      errors.push(model.name + ' : ' + ((data.error && data.error.message) || 'Erreur API'));
-    } catch (err) {
-      clearTimeout(timer);
-      errors.push(model.name + ' : ' + (err.name === 'AbortError' ? 'trop lent' : err.message));
+    for (const tools of intent ? [true, false] : [false]) {
+      const body = { contents, systemInstruction: { parts: [{ text: system }] }, generationConfig: { maxOutputTokens: 8192 } };
+      if (tools) body.tools = [{ google_search: {} }];
+      const r = await attempt(model, body, key, tools ? 12000 : 7000, res);
+      if (r.ok) return;
+      errs.push(r.err);
+      if (!(tools && r.status === 400)) break;
     }
   }
-  return res.status(503).json({
-    error: "L'IA est saturée en ce moment, réessaie dans quelques secondes. (" + errors[0] + ')',
-  });
+  return res.status(503).json({ error: "L'IA est saturée, réessaie dans quelques secondes. (" + errs[0] + ')' });
 }
